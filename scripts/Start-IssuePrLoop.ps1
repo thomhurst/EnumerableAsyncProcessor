@@ -265,7 +265,9 @@ function Get-PrFingerprint($Pr, [switch]$ReviewWait) {
     # The loop replies to review threads as the PR author, which GitHub records as reviews.
     $review = @($Pr.reviews | Where-Object { $_.author.login -ne $Pr.author.login } |
         ForEach-Object { [string]$_.submittedAt } | Sort-Object) | Select-Object -Last 1
-    $comment = Get-LatestOutsideComment $Pr.comments
+    # Reviewers can edit a verdict in place without changing the comment creation time.
+    $comment = Get-Hash ((@($Pr.comments | Where-Object { $_ -and -not ([string]$_.body).Contains($loopMarker) } |
+                ForEach-Object { "$($_.id)|$($_.createdAt)|$($_.body)" })) -join [char]0)
     $mergeState = if (-not $ReviewWait) { $Pr.mergeStateStatus }
     Get-Hash ((@($Pr.state, $Pr.headRefOid, [bool]$Pr.autoMergeRequest, $Pr.isDraft, $Pr.mergeable, $mergeState, ($labels -join ','), $review, $comment) + $checks) -join '|')
 }
@@ -1075,6 +1077,9 @@ while (-not (Test-StopRequested $stopFile $startedUtc)) {
         if ($item.Kind -eq 'triage' -and $result -match '^triaged:') {
             Save-TriageAudits $item.Items $result
         }
+    }
+    catch {
+        Write-Warning "Could not save triage progress. The next survey will retry unrecorded items. $($_.Exception.Message)"
     }
     finally {
         if ($item.Kind -ne 'recovery') {

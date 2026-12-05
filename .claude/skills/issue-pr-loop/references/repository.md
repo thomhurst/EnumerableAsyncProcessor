@@ -18,7 +18,7 @@ The mechanics this loop defers to:
 | PR review lifecycle | [PR review lifecycle](#pr-review-lifecycle) below |
 | Build, test, and PR rules | `AGENTS.md` § Commands and [Implement and ship](#implement-and-ship) below |
 
-Lock owner variable: `EAP_AGENT_LOCK_OWNER_ID` (read by `scripts/AgentLocks.ps1` after `-OwnerId`, before `CODEX_THREAD_ID`).
+Lock owner variable: `EAP_AGENT_LOCK_OWNER_ID` (read by `scripts/AgentLocks.ps1` after `-OwnerId`, before `CODEX_THREAD_ID` and `CLAUDE_CODE_SESSION_ID`).
 
 ## Differences from the shared skill files
 

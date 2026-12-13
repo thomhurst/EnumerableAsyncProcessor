@@ -21,7 +21,7 @@ Run unattended. The driver schedules shared maintenance in the background. Witho
 
 After pushing or deferring, survey again. Pending CI or review means work another item; do not watch, sleep, poll one item, or schedule monitors while work is queueable. When only CI or review remains, periodically survey the whole queue and stay responsive.
 
-Stop on the user's stop or pause, or when a fresh survey finds no queueable issue, recovery candidate, or actionable PR and the remaining work needs an external decision or dependency. Pending CI alone is not completion. Continue without blocking questions.
+Stop on the user's stop or pause, or when a fresh survey finds no queueable issue, recovery candidate, or actionable PR and the remaining work needs an external decision or dependency. Pending CI alone is not completion. Continue without blocking questions. To stop every running driver after its current unit, run `pwsh scripts/Start-IssuePrLoop.ps1 -Stop`.
 
 Preserve item IDs, worktree path, lock name and script, owned services, and unresolved validation across compaction.
 
@@ -35,7 +35,7 @@ Every unit costs a full agent run, so a deferral that changes nothing is wasted.
 - **Stale issue.** When the body no longer matches the code (part of it shipped), rewrite it to the remaining work, then implement that.
 - **Pushed and waiting.** A pushed fix that waits for CI, hosted generation, or review is `pushed fixes to #N` or `opened #N closing #M`, not `deferred`.
 - **Waiting on review.** When only a reviewer’s verdict is pending, report `waiting #N: review`. The driver wakes on a new verdict, head, conflict or failed check, and ignores successful check transitions.
-- **Waiting on a run.** When the item waits only for a workflow run that you or an earlier unit started, report `waiting #N: run <id>`; the driver returns the item when that run completes. Never add `on-hold` for a wait that ends by itself.
+- **Waiting on a run.** When the item waits only for a workflow run that you or an earlier unit started for this item's own change, report `waiting #N: run <id>`; the driver returns the item when the newest run of that workflow on the same head completes, so a cancelled or superseded run still serves. Never add `on-hold` for a wait that ends by itself, and never wait on another item's run.
 - **Superseded PR.** Close a PR that another open or merged PR replaces, or a defective or conflicting automated PR, and link the replacement. Closed PRs keep their history; an open PR is not a place to keep evidence.
 - **Intermittent failures.** After diagnostics have shipped and subsequent runs pass, park an unreproduced failure with `on-hold` and the condition “next recurrence”. Follow the root instructions when it recurs.
 - **Earlier deferral.** When the prompt quotes an earlier deferral reason, start from that blocker: check whether it still holds and try each route above before deferring again for the same reason. For a run or review wait, check the head, reviews, comments and checks first. Return the same result immediately if the wait still holds.
@@ -80,11 +80,11 @@ A lock held by another owner is not a unit: when `acquire` exits 3, try the next
 
 When the invocation assigns an item and says the driver holds its lock, skip the cleanup script, the survey, and `acquire`; the lock belongs to the owner variable the driver set. The assigned item is where the unit starts, not a limit: when moving it needs action on a linked item (a blocker, a replacement or superseded PR, a duplicate, its parent or children), acquire that item's lock and act on it in this unit. Before branching, look for issues to bundle with it ([Related issues](#related-issues)). Keep unrelated work separate. Re-check state before acting, because the driver's survey is mechanical. After a `deferred` or `failed` result the driver skips the item until its GitHub state changes, but a clear blocker comment is still required, because the driver's record is not visible to people.
 
-For reporting, `pwsh scripts/Start-IssuePrLoop.ps1 -Report -ReportHours 24` separates agent execution, idle surveys, preflight and background maintenance. Add `-ReportPr <N>` for current delivery state and recorded workflow runs. The report computes vCPU-minutes for recorded jobs labelled `ubicloud-standard-N` and counts other runners as unknown. Overlapping workers and background tasks are concurrent. Raw unit records include provider usage when emitted, assignment, delivery, surveyed head, Claude review and comment count, push reason and triage counts.
+For reporting, `pwsh scripts/Start-IssuePrLoop.ps1 -Report -ReportHours 24` separates agent execution, idle surveys, preflight and background maintenance. Add `-ReportPr <N>` for current delivery state and recorded workflow runs. The report computes vCPU-minutes for recorded jobs labelled `ubicloud-standard-N` and counts other runners as unknown. Overlapping workers and background tasks are concurrent. Raw unit records include provider usage when emitted, assignment, delivery, surveyed head, automated review rounds, push reason and triage counts.
 
 ### Related issues
 
-Before implementing a broad assignment, identify all remaining independently shippable parts once. If they need distinct review or validation, follow [the split procedure](references/pick-an-issue.md) before opening the first PR. Record the full remaining inventory as native children or siblings with acceptance criteria, dependencies and ownership boundaries. Reuse existing issues. Hand off the parent to the queue, claim the first eligible part and use its branch identity. Never repeatedly rediscover one more slice from the same umbrella. Keep a single root-cause change together.
+Before implementing a broad assignment, identify all remaining independently shippable parts once. If they need distinct review or validation, follow [the split procedure](references/pick-an-issue.md) before opening the first PR. Record the full remaining inventory as native children or siblings with acceptance criteria, dependencies and ownership boundaries. Reuse existing issues. Hand off the parent to the queue, claim the first eligible part and use its branch identity: after a split, the claimed child is the primary issue. Never repeatedly rediscover one more slice from the same umbrella. Keep a single root-cause change together.
 
 Prefer one PR that closes several overlapping issues over one PR per issue. Each PR pays for its own review cycle and CI run, and PRs that change the same code conflict with each other.
 
@@ -153,7 +153,7 @@ Survey with `gh pr list --author @me --state open --json number,title,headRefNam
 
 ### Draft review lifecycle
 
-Follow the PR review lifecycle that [repository guidance](references/repository.md) names. It owns draft use, reviewer requests, current-head evidence, promotion, and review recovery for ordinary work and this loop. After requesting reviews, use this skill's scheduling and single-unit completion rules.
+Follow the PR review lifecycle that [repository guidance](references/repository.md) names. It owns draft use, reviewer requests, current-head evidence, promotion, and review recovery for ordinary work and this loop. After requesting reviews, use this skill's scheduling and single-unit completion rules. Once the current head's reviews are clean, promote and merge it; new scope goes in a new PR, never another slice pushed to a converged PR.
 
 ### Rework budget
 
@@ -179,7 +179,7 @@ The merge protocol (fresh mechanical gate, reading every review body and comment
 
 Follow the repository's validation, TDD, review, commit, and PR rules from the root instructions. Loop-specific rules:
 
-- Document validation you could not run; never silently raise guard limits or claim unrun tests passed. Use CI for environment-specific validation, with the limitation stated; avoid arbitrary local retry counts.
+- Document validation you could not run; never silently raise guard limits or claim unrun tests passed. Use CI for environment-specific validation, with the limitation stated; avoid arbitrary local retry counts. When an acceptance criterion needs a check that neither you nor CI can run, record it as unverified in the PR body and keep the PR from merging (a draft where the repository uses drafts); never promote or merge it unverified.
 - Never let git open an editor: commit with `-m`, `--file`, or `--amend --no-edit`, and run rebases as `git -c core.editor=true -c sequence.editor=true rebase ...`.
 - Reference the issue in commits. Open PRs per [Draft review lifecycle](#draft-review-lifecycle); use `--body-file` for multiline bodies. Put `Closes #<N>` on its own line only when the full issue is delivered.
 - Push new commits normally; use `git push --force-with-lease` only to rewrite an owned PR branch. Never bare `--force`, never rewrite `main`.

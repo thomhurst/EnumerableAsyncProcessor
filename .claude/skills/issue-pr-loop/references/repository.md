@@ -6,6 +6,7 @@ Read [AGENTS.md](../../../../AGENTS.md) for build/test commands and lifecycle co
 
 - Validate all supported target frameworks with the full suite, including the oldest framework's fallback paths.
 - Processor, throttling, and scheduling changes need cancellation, exception-propagation, and completion-ordering coverage. Library/pipeline awaits use `ConfigureAwait(false)`; tests need not.
+- Parity ports: before porting a behavior from one processor to its siblings, list every variant of the processor matrix it applies to (with or without items and results, each strategy, the `IAsyncEnumerable` sources) in the PR body, and check each off before the first push.
 - No Aspire AppHost or external test services. Docker serves only shared lock Redis.
 
 The mechanics this loop defers to:
@@ -44,7 +45,12 @@ This repository has no draft review lifecycle. Open every PR ready for review wi
 - `claude-review` skips `dependabot[bot]` PRs and `renovate/*` branches, so they get no review cycle.
 - A new PR needs no reviewer request, and no approval is required. Findings from any other review app are review surfaces like any other.
 
-Automated review rounds (rework budget): `gh api --paginate "repos/{owner}/{repo}/issues/<N>/comments" --jq '.[] | select(.user.login == "github-actions[bot]") | .id' | wc -l`.
+Automated review rounds (rework budget): every review and PR conversation comment from an automated reviewer: the Claude review workflow (`github-actions[bot]`), Codex (`chatgpt-codex-connector[bot]`), CodeRabbit (`coderabbitai[bot]`) and Greptile (`greptile-apps[bot]`); any of them can post a round either way:
+
+```bash
+{ gh api --paginate "repos/{owner}/{repo}/pulls/<N>/reviews" --jq '.[] | select(.user.login | IN("github-actions[bot]", "chatgpt-codex-connector[bot]", "coderabbitai[bot]", "greptile-apps[bot]")) | .id'
+  gh api --paginate "repos/{owner}/{repo}/issues/<N>/comments" --jq '.[] | select(.user.login | IN("github-actions[bot]", "chatgpt-codex-connector[bot]", "coderabbitai[bot]", "greptile-apps[bot]")) | .id'; } | wc -l
+```
 
 Draft CI: `.github/workflows/dotnet.yml` and `.github/workflows/aot.yml` have no draft filter, so CI runs on drafts.
 

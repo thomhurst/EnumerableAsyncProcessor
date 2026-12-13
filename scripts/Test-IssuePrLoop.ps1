@@ -21,7 +21,6 @@ function Get-Candidates { $script:item }
 function Get-Deferrals { @{} }
 function Get-ReferenceStates { @{} }
 function Get-CurrentFingerprint { $script:fresh }
-function Get-DeferralNote {}
 function Invoke-Locks($Arguments) {
     $script:lockCalls += $Arguments[0]
     @{ ExitCode = 0; Output = '' }
@@ -68,9 +67,11 @@ foreach ($suffix in 'skipped #2 (locked)', 'audited #1; skipped #2', 'audited #1
         if ((Split-Deferral $script:records[$entry.LockName][4]).Count -ne 3) { throw "Unconfirmed audit advanced for $suffix" }
     }
 }
+$script:records = @{}
 Save-TriageAudits $entries 'triaged: no changes; audited #1 #3; skipped #2'
 if ($script:records['audit-1'][-1] -ne 8 * 86400) { throw 'The weekly parked audit needs a day of retention beyond its due date.' }
-if ((Split-Deferral $script:records['audit-2'][4]).Count -ne 3) { throw 'Peer contention cannot count as a completed audit.' }
+# A lock-skipped item keeps its record, so it stays due and returns once its lock is released.
+if ($script:records.ContainsKey('audit-2')) { throw 'A lock-skipped audit item must stay due until its lock is released.' }
 if ($script:records['audit-3'][-1] -ne 91 * 86400) { throw 'A 90-day audit needs 91 days of retention.' }
 
 $summary = [pscustomobject]@{ id = 'summary'; body = 'Review pending'; createdAt = '2026-12-01T00:00:00Z' }
@@ -106,12 +107,89 @@ try {
     $requestTime = $stopFile.LastWriteTimeUtc
     if (-not (Test-StopRequested $stopFile $requestTime.AddMinutes(-1))) { throw 'An active worker missed the stop request.' }
     if (Test-StopRequested $stopFile $requestTime.AddMinutes(1)) { throw 'A new worker consumed an old stop request.' }
+    (Get-Item -LiteralPath $stopFile).LastWriteTimeUtc = $requestTime.AddHours(-1)
+    $workerStarted = [datetime]::UtcNow.AddSeconds(-1)
+    Request-LoopStop $stopFile
+    if (-not (Test-StopRequested $stopFile $workerStarted)) { throw 'Request-LoopStop must stop every running worker.' }
 }
 finally { Remove-Item -LiteralPath $stopFile }
 
 if (((Get-ReasonReferences 'blocked by #12; run #45983690868' 7) -join ',') -ne '12') {
     throw 'Workflow run IDs must not become issue references.'
 }
+
+# A child closing is no new evidence for its parent; a new child, or the last open one closing, is.
+$parent = [pscustomobject]@{ lastEditedAt = $null; labels = @{ nodes = @() }; assignees = @{ nodes = @() }; comments = @{ nodes = @() }
+    closedByPullRequestsReferences = @{ nodes = @() }; issueDependenciesSummary = @{ blockedBy = 0 }; subIssuesSummary = @{ total = 2; completed = 0 } }
+$before = Get-IssueFingerprint $parent
+$parent.subIssuesSummary = @{ total = 2; completed = 1 }
+if ((Get-IssueFingerprint $parent) -ne $before) { throw 'A child closing must not make its parent due again.' }
+$parent.subIssuesSummary = @{ total = 2; completed = 2 }
+if ((Get-IssueFingerprint $parent) -eq $before) { throw 'The last child closing must make its parent due again.' }
+$before = Get-IssueFingerprint $parent
+$parent.subIssuesSummary = @{ total = 3; completed = 2 }
+if ((Get-IssueFingerprint $parent) -eq $before) { throw 'A new child must make its parent due again.' }
+
+# An open PR on an issue's branch owns that issue's work even when it does not close it.
+$script:lastPrs = @([pscustomobject]@{ number = 31; headRefName = 'issue-30-partial' })
+$noClosingPr = [pscustomobject]@{ number = 30; closedByPullRequestsReferences = @{ nodes = @() } }
+if (-not (Test-HasOpenPr $noClosingPr)) { throw 'An issue whose branch has an open PR must be worked under the PR lock.' }
+$noClosingPr.number = 3
+if (Test-HasOpenPr $noClosingPr) { throw 'An issue-3 branch prefix must not match issue-30.' }
+$script:lastPrs = @()
+
+# A deferral keeps its reason in its own record, so the next unit sees it only while the
+# item is unchanged; any other result drops the record.
+$script:item = New-Candidate 'issue' 50 6 'changed' $false ''
+function Invoke-Locks($Arguments) {
+    $script:lockCalls += , $Arguments
+    @{ ExitCode = 0; Output = '' }
+}
+function Get-Deferrals { @{ 'issue-50' = 'old|until=1|n=1|reason=deferred #50 [human]: a | b' } }
+if ($null -ne (Select-Item).PreviousReason) { throw 'A changed item must not receive a stale deferral reason.' }
+$script:item = New-Candidate 'issue' 50 6 'old' $false ''
+if ((Select-Item).PreviousReason -ne 'deferred #50 [human]: a | b') { throw 'An unchanged item must receive its deferral reason.' }
+function Get-Deferrals { @{} }
+$DeferSeconds = 21600
+$deferCategories = @('human', 'upstream', 'credentials', 'locked')
+$MaxDeferSeconds = 259200
+$script:fresh = 'fp'
+$script:lockCalls = @()
+Save-UnitOutcome $script:item "deferred #50 [human]: needs `"a`"`n decision"
+$recorded = Split-Deferral $script:lockCalls[-1][4]
+if ($script:lockCalls[-1][0] -ne 'defer' -or $recorded.Fingerprint -ne 'fp' -or $recorded.Reason -ne "deferred #50 [human]: needs 'a' decision") {
+    throw 'A deferral must record its reason with its fingerprint.'
+}
+function Get-Deferrals { @{ 'issue-50' = 'fp|until=1|n=2|reason=deferred #50 [human]: earlier' } }
+$script:lockCalls = @()
+Save-UnitOutcome $script:item ''
+if ((Split-Deferral $script:lockCalls[-1][4]).Reason -ne 'deferred #50 [human]: earlier') { throw 'A crash says nothing about the item, so it keeps the earlier reason.' }
+$script:fresh = 'moved'
+Save-UnitOutcome $script:item ''
+if ($null -ne (Split-Deferral $script:lockCalls[-1][4]).Reason) { throw 'A crash on a changed item must not carry a stale reason.' }
+$script:fresh = 'fp'
+function Get-Deferrals { @{} }
+$script:lockCalls = @()
+Save-UnitOutcome $script:item 'opened #60 closing #61'
+if (($script:lockCalls | ForEach-Object { $_ -join ' ' }) -join ';' -ne 'undefer -LockName issue-50') { throw 'Progress must drop the deferral and its reason.' }
+if ((Get-DeferCategory 'deferred #50 [human]: x') -ne 'human') { throw 'A deferral names its category.' }
+
+# A cancelled or superseded run hands the wait to the newest run of the same workflow on the same head.
+$script:runs = @{ 'view 111' = '{"headSha":"abc","workflowDatabaseId":9}'; 'list abc 9' = '[{"status":"in_progress"}]' }
+function gh {
+    $global:LASTEXITCODE = 0
+    $key = if ($args[1] -eq 'view') { "view $($args[2])" } else { "list $($args[$args.IndexOf('--commit') + 1]) $($args[$args.IndexOf('--workflow') + 1])" }
+    if (-not $script:runs.ContainsKey($key)) { $global:LASTEXITCODE = 1; return }
+    $script:runs[$key]
+}
+$runCompleted = @{}
+if (Test-RunCompleted '111') { throw 'A wait on a cancelled run must follow the newest run for its head.' }
+$script:runs['list abc 9'] = '[{"status":"completed"}]'
+$runCompleted = @{}
+if (-not (Test-RunCompleted '111')) { throw 'A wait ends when the newest run for its head completes.' }
+$runCompleted = @{}
+if (-not (Test-RunCompleted '404')) { throw 'A run that cannot be read cannot be waited on.' }
+Remove-Item Function:gh
 
 Write-Host 'Issue/PR loop dispatch tests passed.'
 
@@ -149,6 +227,12 @@ try {
     Assert-Equal $rows[0].closingIssue 45 'Identify the actual child'
     Assert-Equal $rows[0].usage.input_tokens 30 'Preserve provider usage'
     Assert-Equal $rows[1].deliveryPr $null 'An issue waiting on a workflow is not a PR'
+    $automatedReviewers = @('github-actions', 'chatgpt-codex-connector', 'coderabbitai', 'greptile-apps')
+    $script:lastPrs = @([pscustomobject]@{ number = 77; headRefOid = 'h'
+            reviews = @(@{ author = @{ login = 'chatgpt-codex-connector' } }, @{ author = @{ login = 'greptile-apps' } })
+            comments = @(@{ author = @{ login = 'github-actions' } }, @{ author = @{ login = 'coderabbitai' } }, @{ author = @{ login = 'author' } }) })
+    Write-UnitRecord 'c' (New-Candidate 'pr' 77 2 'abc' $false '') 'pushed fixes to #77: x' '' 0 5
+    Assert-Equal @(Get-LoopRecords $unitsFile)[2].reviewRounds 4 'Review rounds count every automated reviewer'
     $scriptDir = New-Item -ItemType Directory -Path (Join-Path $fixture 'scripts')
     $sweep = Join-Path $scriptDir 'sweep.ps1'
     $log = Join-Path $fixture 'sweep.log'

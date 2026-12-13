@@ -1,5 +1,7 @@
 # EnumerableAsyncProcessor
 
+Under the PR lock run `pwsh scripts/Read-PrFeedback.ps1 -Pr <N>` for paginated review bodies, inline comments, PR conversation, thread state and the head. A failed read leaves inspection incomplete. Read every finding and apply this repository’s reviewer, evidence and disposition rules. A snapshot identifies feedback and conveys no approval.
+
 Read [AGENTS.md](../../../../AGENTS.md) for build/test commands and lifecycle contracts.
 
 - Validate all supported target frameworks with the full suite, including the oldest framework's fallback paths.

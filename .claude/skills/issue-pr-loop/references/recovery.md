@@ -1,5 +1,7 @@
 # Recover preserved merged-worktree changes
 
+The background sweep publishes preserved worktree candidates after a completed scan. Verify the candidate still exists and recheck ownership before touching it.
+
 Use this procedure only when a cleanup survey preserves a merged-PR worktree with potentially valuable changes. Prioritize actionable open PRs first. Recovery is not permission to discard another agent's work.
 
 1. Verify the original merged PR identity and acquire `pr-<original-N>` through the canonical lock script. Confirm no active agent, open PR, or harness owns the worktree; otherwise leave it untouched.

@@ -13,6 +13,9 @@ on:
 jobs:
   aot-test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # TUnit publishes its HTML report to the pull request
     strategy:
       fail-fast: false
       matrix:
@@ -30,4 +33,6 @@ jobs:
       - name: Publish tests as Native AOT
         run: dotnet publish EnumerableAsyncProcessor.UnitTests -f ${{ matrix.framework }} -r linux-x64 -c Release -p:PublishAot=true
       - name: Run AOT tests
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./EnumerableAsyncProcessor.UnitTests/bin/Release/${{ matrix.framework }}/linux-x64/publish/EnumerableAsyncProcessor.UnitTests
